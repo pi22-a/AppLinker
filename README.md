@@ -25,11 +25,15 @@
 1. [Releases](../../releases)에서 `AppLinker.exe`를 받아 원하는 폴더에 둡니다.
 2. 실행하면 설정 창이 뜹니다. **추가...** 를 누릅니다.
 3. **트리거 프로그램**: 감시할 프로그램. `실행 중에서...` 로 고르거나 `notepad.exe`처럼 파일 이름만 적어도 됩니다.
-4. **같이 켤 프로그램**: 자동으로 켤 프로그램의 경로. `찾아보기...` 로 exe를 고르면 됩니다.
+4. **같이 켤 프로그램**: 자동으로 켤 프로그램의 경로. `찾아보기...` 로 exe나 **바로가기**를 고르면 됩니다.
 5. 필요하면 **Windows 시작 시 자동 실행** 을 체크합니다.
 6. 창을 닫아도 트레이에서 계속 감시합니다. 완전히 끄려면 트레이 아이콘 우클릭 → **종료**.
 
 ![연결 추가 창](docs/edit-ko.png)
+
+### 바로가기로 켜는 앱 (오버울프 앱, 스팀 게임 등)
+MetaTFT 같은 오버울프 앱이나 스팀 게임은 전용 exe가 따로 없고, 바로가기가 `OverwolfLauncher.exe -launchapp ...`, `steam://rungameid/...` 처럼 **실행기 + 인수**로 켭니다.
+**같이 켤 프로그램**의 `찾아보기...` 에서 바탕화면 바로가기(`.lnk` / `.url`)를 고르면 경로·실행 인수·작업 폴더가 자동으로 채워집니다.
 
 ### 런처를 거쳐 켜지는 프로그램
 디스코드처럼 `Update.exe` 같은 런처가 실제 프로그램을 띄우고 바로 종료되는 경우가 있습니다.
@@ -74,11 +78,16 @@ e.g. start Discord when a game starts / start your messenger when your work tool
 1. Download `AppLinker.exe` from [Releases](../../releases) and put it anywhere.
 2. Run it and click **Add...**.
 3. **Trigger program**: the program to watch. Pick it with `From running...` or just type a file name such as `notepad.exe`.
-4. **Program to launch**: the full path of the program to start. Use `Browse...`.
+4. **Program to launch**: the full path of the program to start. Use `Browse...` to pick an exe or a **shortcut**.
 5. Tick **Start with Windows** if you want it running all the time.
 6. Closing the window keeps AppLinker running in the tray. Right-click the tray icon → **Exit** to quit.
 
 ![Add link dialog](docs/edit-en.png)
+
+### Apps started from a shortcut (Overwolf apps, Steam games, ...)
+Overwolf apps such as MetaTFT and Steam games have no exe of their own; their shortcut runs a **launcher with arguments**,
+e.g. `OverwolfLauncher.exe -launchapp ...` or `steam://rungameid/...`.
+Pick the desktop shortcut (`.lnk` / `.url`) with `Browse...` under **Program to launch** and the path, arguments and working folder are filled in for you.
 
 ### Programs started through a launcher
 Some programs (e.g. Discord via `Update.exe`) start through a launcher that exits right away.
