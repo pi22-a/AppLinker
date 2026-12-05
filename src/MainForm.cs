@@ -188,12 +188,12 @@ namespace AppLinker
             {
                 ListViewItem it = new ListViewItem(l.DisplayName);
                 it.Tag = l;
-                it.SubItems.Add(Names.Proc(l.Trigger));
-                string launchLabel = Names.Proc(l.Launch);
-                it.SubItems.Add(launchLabel.Length > 0 ? launchLabel : l.Launch);
+                it.SubItems.Add(l.TriggerText);
+                it.SubItems.Add(l.LaunchText);
                 it.SubItems.Add(l.CloseWithTrigger ? L.T("Yes") : L.T("No"));
                 it.SubItems.Add("");
-                it.ToolTipText = l.Launch + (string.IsNullOrWhiteSpace(l.Args) ? "" : " " + l.Args);
+                // Labels hide the technical names; show them on hover.
+                it.ToolTipText = l.Trigger + "\n→ " + l.Launch + (string.IsNullOrWhiteSpace(l.Args) ? "" : " " + l.Args);
                 it.Checked = l.Enabled;
                 list.Items.Add(it);
                 if (l == select) it.Selected = true;

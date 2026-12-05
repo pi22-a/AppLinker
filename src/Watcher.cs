@@ -27,6 +27,35 @@ namespace AppLinker
             return Environment.ExpandEnvironmentVariables(s.Trim().Trim('"').Trim());
         }
 
+        const int MaxLabelChars = 40;
+
+        /// <summary>A short human-readable name to show, or "" if none is suitable.</summary>
+        public static string CleanLabel(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            s = s.Trim();
+            return s.Length <= MaxLabelChars ? s : "";
+        }
+
+        /// <summary>The exe's file description ("Discord", "Google Chrome"), or "" if unreadable.</summary>
+        public static string Describe(string path)
+        {
+            string p = ExpandPath(path);
+            try
+            {
+                if (p.Length == 0 || !File.Exists(p)) return "";
+                return CleanLabel(FileVersionInfo.GetVersionInfo(p).FileDescription);
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>Display name for a program typed or browsed by path: description, else process name.</summary>
+        public static string Label(string pathOrName)
+        {
+            string d = Describe(pathOrName);
+            return d.Length > 0 ? d : Proc(pathOrName);
+        }
+
         public static bool IsRunning(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;

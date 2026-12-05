@@ -23,6 +23,8 @@ namespace AppLinker
         public string CheckProcess;
         public bool CloseWithTrigger;
         public string CloseProcess;
+        public string TriggerLabel;     // display name, e.g. "TFT" for TFTClient-Win64-Shipping.exe
+        public string LaunchLabel;      // display name, e.g. "MetaTFT" for OverwolfLauncher.exe -launchapp ...
 
         public LinkItem()
         {
@@ -39,11 +41,28 @@ namespace AppLinker
             CheckProcess = "";
             CloseWithTrigger = false;
             CloseProcess = "";
+            TriggerLabel = "";
+            LaunchLabel = "";
         }
 
         public string DisplayName
         {
-            get { return string.IsNullOrWhiteSpace(Name) ? Names.Proc(Trigger) : Name; }
+            get { return string.IsNullOrWhiteSpace(Name) ? TriggerText : Name; }
+        }
+
+        public string TriggerText
+        {
+            get { return string.IsNullOrWhiteSpace(TriggerLabel) ? Names.Proc(Trigger) : TriggerLabel; }
+        }
+
+        public string LaunchText
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(LaunchLabel)) return LaunchLabel;
+                string p = Names.Proc(Launch);
+                return p.Length > 0 ? p : Launch;
+            }
         }
 
         public LinkItem Clone()
@@ -57,6 +76,7 @@ namespace AppLinker
             WorkingDir = o.WorkingDir; WindowStyle = o.WindowStyle; DelaySeconds = o.DelaySeconds;
             SkipIfRunning = o.SkipIfRunning; CheckProcess = o.CheckProcess;
             CloseWithTrigger = o.CloseWithTrigger; CloseProcess = o.CloseProcess;
+            TriggerLabel = o.TriggerLabel; LaunchLabel = o.LaunchLabel;
         }
     }
 
@@ -144,6 +164,8 @@ namespace AppLinker
                         l.CheckProcess = GetStr(d, "checkProcess", "");
                         l.CloseWithTrigger = GetBool(d, "closeWithTrigger", false);
                         l.CloseProcess = GetStr(d, "closeProcess", "");
+                        l.TriggerLabel = GetStr(d, "triggerLabel", "");
+                        l.LaunchLabel = GetStr(d, "launchLabel", "");
                         cfg.Links.Add(l);
                     }
                 }
@@ -176,7 +198,9 @@ namespace AppLinker
                 sb.Append("      \"name\": ").Append(Q(l.Name)).Append(",\n");
                 sb.Append("      \"enabled\": ").Append(B(l.Enabled)).Append(",\n");
                 sb.Append("      \"trigger\": ").Append(Q(l.Trigger)).Append(",\n");
+                sb.Append("      \"triggerLabel\": ").Append(Q(l.TriggerLabel)).Append(",\n");
                 sb.Append("      \"launch\": ").Append(Q(l.Launch)).Append(",\n");
+                sb.Append("      \"launchLabel\": ").Append(Q(l.LaunchLabel)).Append(",\n");
                 sb.Append("      \"args\": ").Append(Q(l.Args)).Append(",\n");
                 sb.Append("      \"workingDir\": ").Append(Q(l.WorkingDir)).Append(",\n");
                 sb.Append("      \"windowStyle\": ").Append(Q(l.WindowStyle)).Append(",\n");

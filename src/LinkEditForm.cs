@@ -21,9 +21,11 @@ namespace AppLinker
 
         bool nameTouched;
         bool settingName;
-        // When the launch field was filled from a shortcut, the auto name uses the
-        // shortcut's name ("MetaTFT") instead of the launcher exe ("OverwolfLauncher").
-        string shortcutName, shortcutTarget;
+        bool settingField;  // a field is being filled by code, not typed by the user
+        bool loading;       // constructor is filling in the stored values
+        // Display names picked up when a program is chosen ("TFT" from the window title,
+        // "MetaTFT" from a shortcut). Null when the field was typed: then derived from the text.
+        string triggerLabel, launchLabel;
 
         public LinkEditForm(LinkItem item)
         {
@@ -63,7 +65,11 @@ namespace AppLinker
 
             // trigger
             tbTrigger = Field(fieldW);
-            tbTrigger.TextChanged += delegate { AutoName(); };
+            tbTrigger.TextChanged += delegate
+            {
+                if (!settingField && !loading) triggerLabel = null;
+                AutoName();
+            };
             AddRow(t, ref row, "LblTrigger", tbTrigger, Pair(
                 Ui.Btn(L.T("BtnPick"), delegate { PickRunning(tbTrigger, false); }),
                 Ui.Btn(L.T("BtnBrowse"), delegate { BrowseExe(tbTrigger, false); })));
@@ -75,7 +81,11 @@ namespace AppLinker
 
             // launch
             tbLaunch = Field(fieldW);
-            tbLaunch.TextChanged += delegate { AutoName(); };
+            tbLaunch.TextChanged += delegate
+            {
+                if (!settingField && !loading) launchLabel = null;
+                AutoName();
+            };
             AddRow(t, ref row, "LblLaunch", tbLaunch, Pair(
                 Ui.Btn(L.T("BtnPick"), delegate { PickRunning(tbLaunch, true); }),
                 Ui.Btn(L.T("BtnBrowse"), delegate { BrowseExe(tbLaunch, true); })));
@@ -170,12 +180,18 @@ namespace AppLinker
             CancelButton = cancel;
 
             // values
+            loading = true;
             settingName = true;
             tbName.Text = Result.Name;
             settingName = false;
-            nameTouched = !isNew && !string.IsNullOrEmpty(Result.Name);
+            // A name in the automatic "A → B" form keeps following the programs;
+            // a name the user wrote is left alone.
+            nameTouched = !isNew && !string.IsNullOrEmpty(Result.Name) && Result.Name.IndexOf(Arrow, StringComparison.Ordinal) < 0;
+            triggerLabel = string.IsNullOrWhiteSpace(Result.TriggerLabel) ? null : Result.TriggerLabel;
+            launchLabel = string.IsNullOrWhiteSpace(Result.LaunchLabel) ? null : Result.LaunchLabel;
             tbTrigger.Text = Result.Trigger;
             tbLaunch.Text = Result.Launch;
+            loading = false;
             tbArgs.Text = Result.Args;
             tbWorkDir.Text = Result.WorkingDir;
             int si = Array.FindIndex(StyleValues, v => string.Equals(v, Result.WindowStyle, StringComparison.OrdinalIgnoreCase));
@@ -225,16 +241,42 @@ namespace AppLinker
             row++;
         }
 
+        const string Arrow = " → ";
+
+        string TriggerLabelNow()
+        {
+            return triggerLabel ?? Names.Label(tbTrigger.Text);
+        }
+
+        string LaunchLabelNow()
+        {
+            return launchLabel ?? Names.Label(tbLaunch.Text);
+        }
+
         void AutoName()
         {
-            if (nameTouched) return;
-            string a = Names.Proc(tbTrigger.Text);
-            string b = shortcutName != null && tbLaunch.Text == shortcutTarget
-                ? shortcutName
-                : Names.Proc(tbLaunch.Text);
+            // Keep the stored name while the dialog fills itself in.
+            if (nameTouched || loading) return;
+            string a = Names.Proc(tbTrigger.Text).Length > 0 ? TriggerLabelNow() : "";
+            string b = tbLaunch.Text.Trim().Length > 0 ? LaunchLabelNow() : "";
             settingName = true;
-            tbName.Text = a.Length > 0 && b.Length > 0 ? a + " → " + b : "";
+            tbName.Text = a.Length > 0 && b.Length > 0 ? a + Arrow + b : "";
             settingName = false;
+        }
+
+        void SetField(TextBox box, string text)
+        {
+            settingField = true;
+            try { box.Text = text; }
+            finally { settingField = false; }
+        }
+
+        /// <summary>Display name for a program picked from the running list.</summary>
+        static string RunningLabel(ProcInfo p)
+        {
+            string d = Names.Describe(p.Path);
+            if (d.Length == 0) d = Names.CleanLabel(p.Title);   // e.g. protected game processes: title "TFT"
+            return d.Length > 0 ? d : p.Name;
         }
 
         void PickRunning(TextBox target, bool fullPath)
@@ -242,9 +284,18 @@ namespace AppLinker
             using (ProcessPickerForm f = new ProcessPickerForm())
             {
                 if (f.ShowDialog(this) != DialogResult.OK || f.Selected == null) return;
-                if (fullPath && !string.IsNullOrEmpty(f.Selected.Path)) target.Text = f.Selected.Path;
-                else target.Text = f.Selected.Name + ".exe";
+                string text = fullPath && !string.IsNullOrEmpty(f.Selected.Path) ? f.Selected.Path : f.Selected.Name + ".exe";
+                SetProgram(target, text, RunningLabel(f.Selected));
             }
+        }
+
+        /// <summary>Fills the trigger or launch field with a program and its display name.</summary>
+        void SetProgram(TextBox target, string text, string label)
+        {
+            if (target == tbTrigger) triggerLabel = label;
+            else launchLabel = label;
+            SetField(target, text);
+            AutoName(); // also when the text itself did not change
         }
 
         void BrowseExe(TextBox target, bool fullPath)
@@ -266,7 +317,7 @@ namespace AppLinker
                 string file = d.FileName;
                 if (!Shortcut.IsShortcut(file))
                 {
-                    target.Text = fullPath ? file : Path.GetFileName(file);
+                    SetProgram(target, fullPath ? file : Path.GetFileName(file), Names.Label(file));
                     return;
                 }
 
@@ -289,16 +340,14 @@ namespace AppLinker
 
         void ApplyLaunchShortcut(ShortcutInfo sc)
         {
-            // Set the name source first so the TextChanged-driven auto name picks it up.
-            shortcutName = sc.Name;
-            shortcutTarget = sc.Target;
-            tbLaunch.Text = sc.Target;
+            // The shortcut's own name ("MetaTFT") is what people know it by,
+            // not the launcher exe ("OverwolfLauncher").
+            SetProgram(tbLaunch, sc.Target, sc.Name);
             // The shortcut fully defines how the program starts, so replace these too.
             tbArgs.Text = sc.Args;
             tbWorkDir.Text = sc.WorkingDir;
             int si = Array.FindIndex(StyleValues, v => string.Equals(v, sc.WindowStyle, StringComparison.OrdinalIgnoreCase));
             if (si >= 0) cbWindow.SelectedIndex = si;
-            AutoName();
         }
 
         void ApplyTriggerShortcut(ShortcutInfo sc)
@@ -311,7 +360,7 @@ namespace AppLinker
                 MessageBox.Show(this, L.T("ErrShortcutTrigger"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            tbTrigger.Text = Path.GetFileName(sc.Target);
+            SetProgram(tbTrigger, Path.GetFileName(sc.Target), Names.Label(sc.Target));
         }
 
         void BrowseDir()
@@ -360,6 +409,11 @@ namespace AppLinker
             Result.Name = tbName.Text.Trim();
             Result.Trigger = trigger;
             Result.Launch = launch;
+            // Store a label only when it says more than the process name the list would show anyway.
+            string tl = TriggerLabelNow();
+            Result.TriggerLabel = tl == Names.Proc(trigger) ? "" : tl;
+            string ll = LaunchLabelNow();
+            Result.LaunchLabel = ll == Names.Proc(launch) ? "" : ll;
             Result.Args = tbArgs.Text.Trim();
             Result.WorkingDir = tbWorkDir.Text.Trim();
             Result.WindowStyle = StyleValues[Math.Max(0, cbWindow.SelectedIndex)];
