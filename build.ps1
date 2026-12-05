@@ -1,7 +1,9 @@
 # Builds dist\AppLinker.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
 # No Visual Studio or .NET SDK needed.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 [-OutDir <folder>]
 # ASCII-only on purpose (PowerShell 5.1 -File encoding).
+
+param([string]$OutDir = '')
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -14,7 +16,7 @@ $ico = Join-Path $Root 'assets\app.ico'
 if (-not (Test-Path $ico)) { & (Join-Path $Root 'tools\make-icon.ps1') -OutFile $ico }
 $manifest = Join-Path $Root 'assets\app.manifest'
 
-$dist = Join-Path $Root 'dist'
+$dist = if ($OutDir) { $OutDir } else { Join-Path $Root 'dist' }
 New-Item -ItemType Directory -Force $dist | Out-Null
 $out = Join-Path $dist 'AppLinker.exe'
 
