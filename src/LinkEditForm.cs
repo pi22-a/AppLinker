@@ -21,6 +21,9 @@ namespace AppLinker
 
         bool nameTouched;
         bool settingName;
+        // When the launch field was filled from a shortcut, the auto name uses the
+        // shortcut's name ("MetaTFT") instead of the launcher exe ("OverwolfLauncher").
+        string shortcutName, shortcutTarget;
 
         public LinkEditForm(LinkItem item)
         {
@@ -76,6 +79,11 @@ namespace AppLinker
             AddRow(t, ref row, "LblLaunch", tbLaunch, Pair(
                 Ui.Btn(L.T("BtnPick"), delegate { PickRunning(tbLaunch, true); }),
                 Ui.Btn(L.T("BtnBrowse"), delegate { BrowseExe(tbLaunch, true); })));
+            Label hintLaunch = Ui.Hint(L.T("HintLaunch"), hintW);
+            hintLaunch.Margin = new Padding(Ui.S(3), 0, Ui.S(3), Ui.S(8));
+            t.Controls.Add(hintLaunch, 1, row);
+            t.SetColumnSpan(hintLaunch, 2);
+            row++;
 
             tbArgs = Field(fieldW);
             Ui.Cue(tbArgs, L.T("CueOptional"));
@@ -221,7 +229,9 @@ namespace AppLinker
         {
             if (nameTouched) return;
             string a = Names.Proc(tbTrigger.Text);
-            string b = Names.Proc(tbLaunch.Text);
+            string b = shortcutName != null && tbLaunch.Text == shortcutTarget
+                ? shortcutName
+                : Names.Proc(tbLaunch.Text);
             settingName = true;
             tbName.Text = a.Length > 0 && b.Length > 0 ? a + " → " + b : "";
             settingName = false;
@@ -241,8 +251,10 @@ namespace AppLinker
         {
             using (OpenFileDialog d = new OpenFileDialog())
             {
-                d.Filter = L.T("FilterExe");
-                d.DereferenceLinks = true;
+                d.Filter = L.T(fullPath ? "FilterLaunch" : "FilterTrigger");
+                // Keep the shortcut itself: dereferencing would drop its arguments
+                // (e.g. Overwolf apps are "OverwolfLauncher.exe -launchapp <id>").
+                d.DereferenceLinks = false;
                 string cur = Names.ExpandPath(target.Text);
                 try
                 {
@@ -250,8 +262,56 @@ namespace AppLinker
                 }
                 catch (ArgumentException) { }
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                target.Text = fullPath ? d.FileName : Path.GetFileName(d.FileName);
+
+                string file = d.FileName;
+                if (!Shortcut.IsShortcut(file))
+                {
+                    target.Text = fullPath ? file : Path.GetFileName(file);
+                    return;
+                }
+
+                ShortcutInfo sc;
+                try
+                {
+                    sc = Shortcut.Read(file);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("shortcut read failed: " + file + ": " + ex.Message);
+                    MessageBox.Show(this, L.F("ErrShortcut", file), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (fullPath) ApplyLaunchShortcut(sc);
+                else ApplyTriggerShortcut(sc);
             }
+        }
+
+        void ApplyLaunchShortcut(ShortcutInfo sc)
+        {
+            // Set the name source first so the TextChanged-driven auto name picks it up.
+            shortcutName = sc.Name;
+            shortcutTarget = sc.Target;
+            tbLaunch.Text = sc.Target;
+            // The shortcut fully defines how the program starts, so replace these too.
+            tbArgs.Text = sc.Args;
+            tbWorkDir.Text = sc.WorkingDir;
+            int si = Array.FindIndex(StyleValues, v => string.Equals(v, sc.WindowStyle, StringComparison.OrdinalIgnoreCase));
+            if (si >= 0) cbWindow.SelectedIndex = si;
+            AutoName();
+        }
+
+        void ApplyTriggerShortcut(ShortcutInfo sc)
+        {
+            bool isExe = !sc.IsUrl && !sc.Unresolved &&
+                         string.Equals(Path.GetExtension(sc.Target), ".exe", StringComparison.OrdinalIgnoreCase);
+            if (!isExe)
+            {
+                // A URL or an unreadable shortcut has no process name to watch.
+                MessageBox.Show(this, L.T("ErrShortcutTrigger"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            tbTrigger.Text = Path.GetFileName(sc.Target);
         }
 
         void BrowseDir()

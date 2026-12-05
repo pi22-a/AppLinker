@@ -118,7 +118,15 @@ namespace AppLinker
             { "ErrSame",       new[] { "The trigger and the launched program are the same process. Pick a different program.",
                                        "트리거와 같이 켤 프로그램이 같은 프로세스입니다. 다른 프로그램을 고르세요." } },
             { "WarnMissing",   new[] { "The file '{0}' was not found. Save anyway?", "'{0}' 파일을 찾을 수 없습니다. 그래도 저장할까요?" } },
-            { "FilterExe",     new[] { "Programs (*.exe)|*.exe|All files (*.*)|*.*", "프로그램 (*.exe)|*.exe|모든 파일 (*.*)|*.*" } },
+            { "FilterLaunch",  new[] { "Programs and shortcuts (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|All files (*.*)|*.*",
+                                       "프로그램·바로가기 (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|모든 파일 (*.*)|*.*" } },
+            { "FilterTrigger", new[] { "Programs and shortcuts (*.exe;*.lnk)|*.exe;*.lnk|All files (*.*)|*.*",
+                                       "프로그램·바로가기 (*.exe;*.lnk)|*.exe;*.lnk|모든 파일 (*.*)|*.*" } },
+            { "HintLaunch",    new[] { "Tip: picking a shortcut (.lnk / .url) also fills in its arguments. Use the desktop shortcut for apps that run inside another program, such as Overwolf apps or Steam games.",
+                                       "팁: 바로가기(.lnk / .url)를 고르면 실행 인수까지 자동으로 채워집니다. 오버울프 앱·스팀 게임처럼 다른 프로그램 안에서 켜지는 앱은 바탕화면 바로가기를 고르세요." } },
+            { "ErrShortcut",   new[] { "Couldn't read the shortcut '{0}'.", "바로가기 '{0}'을(를) 읽을 수 없습니다." } },
+            { "ErrShortcutTrigger", new[] { "This shortcut doesn't point to a program (.exe), so it can't be watched. Pick the program itself, or use \"From running...\".",
+                                            "이 바로가기는 프로그램(.exe)을 가리키지 않아 감시할 수 없습니다. 프로그램 자체를 고르거나 '실행 중에서...'를 쓰세요." } },
 
             // process picker
             { "PickTitle",     new[] { "Pick a running program", "실행 중인 프로그램에서 선택" } },
