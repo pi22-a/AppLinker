@@ -1,0 +1,8 @@
+# build output (exe is published through GitHub Releases)
+dist/
+
+# runtime files (portable mode next to the exe)
+*.log
+*.log.old
+config.json
+config.json.*
