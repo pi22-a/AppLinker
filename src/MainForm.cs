@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace AppLinker
@@ -64,10 +65,10 @@ namespace AppLinker
             list.HideSelection = false;
             list.CheckBoxes = true;
             list.ShowItemToolTips = true;
-            list.Columns.Add(L.T("ColName"), Ui.S(170));
-            list.Columns.Add(L.T("ColTrigger"), Ui.S(120));
-            list.Columns.Add(L.T("ColLaunch"), Ui.S(150));
-            list.Columns.Add(L.T("ColClose"), Ui.S(80));
+            list.Columns.Add(L.T("ColName"), Ui.S(200));
+            list.Columns.Add(L.T("ColKind"), Ui.S(60));
+            list.Columns.Add(L.T("ColPrograms"), Ui.S(200));
+            list.Columns.Add(L.T("ColClose"), Ui.S(70));
             list.Columns.Add(L.T("ColStatus"), Ui.S(170));
             list.ItemChecked += OnItemChecked;
             list.SelectedIndexChanged += delegate { UpdateButtons(); };
@@ -80,7 +81,11 @@ namespace AppLinker
             side.WrapContents = false;
             side.AutoSize = true;
             side.Margin = new Padding(Ui.S(8), 0, 0, 0);
-            Button btnAdd = Ui.Btn(L.T("BtnAdd"), delegate { AddLink(); });
+            Button btnAdd = Ui.Btn(L.T("BtnAdd"), null);
+            ContextMenuStrip addMenu = new ContextMenuStrip();
+            addMenu.Items.Add(L.T("MenuAddLink"), null, delegate { AddLink(LinkItem.KindLink); });
+            addMenu.Items.Add(L.T("MenuAddGroup"), null, delegate { AddLink(LinkItem.KindGroup); });
+            btnAdd.Click += delegate { addMenu.Show(btnAdd, new Point(0, btnAdd.Height)); };
             btnEdit = Ui.Btn(L.T("BtnEdit"), delegate { EditSelected(); });
             btnRemove = Ui.Btn(L.T("BtnRemove"), delegate { RemoveSelected(); });
             foreach (Button b in new[] { btnAdd, btnEdit, btnRemove })
@@ -188,12 +193,15 @@ namespace AppLinker
             {
                 ListViewItem it = new ListViewItem(l.DisplayName);
                 it.Tag = l;
-                it.SubItems.Add(l.TriggerText);
-                it.SubItems.Add(l.LaunchText);
+                it.SubItems.Add(L.T(l.IsGroup ? "KindGroup" : "KindLink"));
+                it.SubItems.Add(l.Summary);
                 it.SubItems.Add(l.CloseWithTrigger ? L.T("Yes") : L.T("No"));
                 it.SubItems.Add("");
-                // Labels hide the technical names; show them on hover.
-                it.ToolTipText = l.Trigger + "\n→ " + l.Launch + (string.IsNullOrWhiteSpace(l.Args) ? "" : " " + l.Args);
+                // Display names hide the technical details; show them on hover.
+                StringBuilder tip = new StringBuilder();
+                if (!l.IsGroup) tip.Append(L.T("LblTrigger")).Append(": ").Append(l.Trigger.Text).Append("  ").Append(l.Trigger.Detail).Append('\n');
+                foreach (AppEntry e in l.Programs) tip.Append("• ").Append(e.Text).Append("  ").Append(e.Detail).Append('\n');
+                it.ToolTipText = tip.ToString().TrimEnd('\n');
                 it.Checked = l.Enabled;
                 list.Items.Add(it);
                 if (l == select) it.Selected = true;
@@ -249,9 +257,9 @@ namespace AppLinker
             else if (e.KeyCode == Keys.Enter) { EditSelected(); e.Handled = true; }
         }
 
-        void AddLink()
+        void AddLink(string kind)
         {
-            using (LinkEditForm f = new LinkEditForm(null))
+            using (LinkEditForm f = new LinkEditForm(null, kind))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 ctx.Config.Links.Add(f.Result);
@@ -264,7 +272,7 @@ namespace AppLinker
         {
             LinkItem l = SelectedLink;
             if (l == null) return;
-            using (LinkEditForm f = new LinkEditForm(l.Clone()))
+            using (LinkEditForm f = new LinkEditForm(l.Clone(), l.Kind))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 l.CopyFrom(f.Result);

@@ -1,427 +1,299 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
-using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace AppLinker
 {
-    /// <summary>Add / edit one link.</summary>
+    /// <summary>Add / edit a link (trigger -> programs) or a group (any member -> the rest).</summary>
     class LinkEditForm : Form
     {
         public LinkItem Result { get; private set; }
 
-        static readonly string[] StyleValues = { "Normal", "Minimized", "Maximized", "Hidden" };
-        static readonly string[] StyleKeys = { "WinNormal", "WinMinimized", "WinMaximized", "WinHidden" };
-
-        readonly TextBox tbName, tbTrigger, tbLaunch, tbArgs, tbWorkDir, tbCheck, tbClose;
-        readonly ComboBox cbWindow;
-        readonly NumericUpDown nudDelay;
+        readonly bool group;
+        readonly TextBox tbName;
+        readonly Label lblTrigger;
+        readonly ListView list;
+        readonly Button btnEdit, btnRemove, btnUp, btnDown;
         readonly CheckBox chkSkip, chkClose;
-
-        bool nameTouched;
         bool settingName;
-        bool settingField;  // a field is being filled by code, not typed by the user
-        bool loading;       // constructor is filling in the stored values
-        // Display names picked up when a program is chosen ("TFT" from the window title,
-        // "MetaTFT" from a shortcut). Null when the field was typed: then derived from the text.
-        string triggerLabel, launchLabel;
 
-        public LinkEditForm(LinkItem item)
+        /// <param name="item">A copy to edit, or null for a new one.</param>
+        /// <param name="kind">LinkItem.KindLink or KindGroup (used when item is null).</param>
+        public LinkEditForm(LinkItem item, string kind)
         {
             bool isNew = item == null;
-            Result = isNew ? new LinkItem() : item;
+            Result = isNew ? new LinkItem(kind) : item;
+            group = Result.IsGroup;
+            Ui.DialogStyle(this);
+            Text = L.T(group ? (isNew ? "GroupTitleAdd" : "GroupTitleEdit") : (isNew ? "EditTitleAdd" : "EditTitleEdit"));
 
-            Text = L.T(isNew ? "EditTitleAdd" : "EditTitleEdit");
-            Font = Ui.Font;
-            Icon = Ui.WindowIcon();
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-
-            int fieldW = Ui.S(360);
-            int hintW = Ui.S(520);
-
-            TableLayoutPanel t = new TableLayoutPanel();
-            t.AutoSize = true;
-            t.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            t.ColumnCount = 3;
+            int fieldW = Ui.S(420);
+            int hintW = Ui.S(560);
+            TableLayoutPanel t = Ui.Grid(3);
             t.Padding = new Padding(Ui.S(12));
-            t.Location = Point.Empty;
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             int row = 0;
 
-            // name
-            tbName = Field(fieldW);
+            tbName = Ui.Field(fieldW);
             Ui.Cue(tbName, L.T("CueName"));
-            tbName.TextChanged += delegate { if (!settingName) nameTouched = tbName.Text.Length > 0; };
-            AddRow(t, ref row, "LblName", tbName, null);
-
-            // trigger
-            tbTrigger = Field(fieldW);
-            tbTrigger.TextChanged += delegate
+            tbName.TextChanged += delegate
             {
-                if (!settingField && !loading) triggerLabel = null;
-                AutoName();
+                if (settingName) return;
+                // Clearing the name (or typing the automatic one) hands it back to automatic naming.
+                string s = tbName.Text.Trim();
+                Result.AutoName = s.Length == 0 || s == Result.Summary;
             };
-            AddRow(t, ref row, "LblTrigger", tbTrigger, Pair(
-                Ui.Btn(L.T("BtnPick"), delegate { PickRunning(tbTrigger, false); }),
-                Ui.Btn(L.T("BtnBrowse"), delegate { BrowseExe(tbTrigger, false); })));
-            Label hintTrigger = Ui.Hint(L.T("HintTrigger"), hintW);
-            hintTrigger.Margin = new Padding(Ui.S(3), 0, Ui.S(3), Ui.S(8));
-            t.Controls.Add(hintTrigger, 1, row);
-            t.SetColumnSpan(hintTrigger, 2);
-            row++;
+            Ui.AddRow(t, ref row, L.T("LblName"), tbName, null);
 
-            // launch
-            tbLaunch = Field(fieldW);
-            tbLaunch.TextChanged += delegate
+            if (group)
             {
-                if (!settingField && !loading) launchLabel = null;
-                AutoName();
+                Ui.AddHint(t, ref row, L.T("HintGroup"), hintW);
+            }
+            else
+            {
+                lblTrigger = Ui.Lbl("");
+                lblTrigger.AutoSize = true;
+                lblTrigger.MaximumSize = new Size(fieldW, 0);
+                lblTrigger.Margin = new Padding(Ui.S(3), Ui.S(6), Ui.S(3), Ui.S(3));
+                Ui.AddRow(t, ref row, L.T("LblTrigger"), lblTrigger, Ui.Btn(L.T("BtnSetTrigger"), delegate { EditTrigger(); }));
+                Ui.AddHint(t, ref row, L.T("HintTriggerRow"), hintW);
+            }
+
+            // program list
+            list = new ListView();
+            list.View = View.Details;
+            list.FullRowSelect = true;
+            list.MultiSelect = false;
+            list.HideSelection = false;
+            list.ShowItemToolTips = true;
+            list.Size = new Size(fieldW, Ui.S(150));
+            list.Columns.Add(L.T("ColProgName"), Ui.S(130));
+            list.Columns.Add(L.T(group ? "ColProgDetect" : "ColProgDelay"), Ui.S(group ? 150 : 70));
+            list.Columns.Add(L.T("ColProgLaunch"), Ui.S(group ? 136 : 216));
+            list.SelectedIndexChanged += delegate { UpdateButtons(); };
+            list.DoubleClick += delegate { EditProgram(); };
+            list.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Delete) { RemoveProgram(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Enter) { EditProgram(); e.Handled = true; }
             };
-            AddRow(t, ref row, "LblLaunch", tbLaunch, Pair(
-                Ui.Btn(L.T("BtnPick"), delegate { PickRunning(tbLaunch, true); }),
-                Ui.Btn(L.T("BtnBrowse"), delegate { BrowseExe(tbLaunch, true); })));
-            Label hintLaunch = Ui.Hint(L.T("HintLaunch"), hintW);
-            hintLaunch.Margin = new Padding(Ui.S(3), 0, Ui.S(3), Ui.S(8));
-            t.Controls.Add(hintLaunch, 1, row);
-            t.SetColumnSpan(hintLaunch, 2);
-            row++;
 
-            tbArgs = Field(fieldW);
-            Ui.Cue(tbArgs, L.T("CueOptional"));
-            AddRow(t, ref row, "LblArgs", tbArgs, null);
+            FlowLayoutPanel side = new FlowLayoutPanel();
+            side.FlowDirection = FlowDirection.TopDown;
+            side.WrapContents = false;
+            side.AutoSize = true;
+            side.Margin = Padding.Empty;
+            Button btnAdd = Ui.Btn(L.T("BtnAddProg"), delegate { AddProgram(); });
+            btnEdit = Ui.Btn(L.T("BtnEdit"), delegate { EditProgram(); });
+            btnRemove = Ui.Btn(L.T("BtnRemove"), delegate { RemoveProgram(); });
+            btnUp = Ui.Btn(L.T("BtnUp"), delegate { MoveProgram(-1); });
+            btnDown = Ui.Btn(L.T("BtnDown"), delegate { MoveProgram(1); });
+            foreach (Button b in new[] { btnAdd, btnEdit, btnRemove, btnUp, btnDown })
+            {
+                b.MinimumSize = new Size(Ui.S(100), 0);
+                side.Controls.Add(b);
+            }
+            Ui.AddRow(t, ref row, L.T(group ? "LblMembers" : "LblLaunchList"), list, side);
 
-            tbWorkDir = Field(fieldW);
-            Ui.Cue(tbWorkDir, L.T("CueWorkDir"));
-            Button browseDir = Ui.Btn(L.T("BtnBrowse"), delegate { BrowseDir(); });
-            AddRow(t, ref row, "LblWorkDir", tbWorkDir, browseDir);
-
-            cbWindow = new ComboBox();
-            cbWindow.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbWindow.Width = Ui.S(160);
-            cbWindow.Anchor = AnchorStyles.Left;
-            foreach (string k in StyleKeys) cbWindow.Items.Add(L.T(k));
-            AddRow(t, ref row, "LblWindow", cbWindow, null);
-
-            nudDelay = new NumericUpDown();
-            nudDelay.Minimum = 0;
-            nudDelay.Maximum = 600;
-            nudDelay.DecimalPlaces = 1;
-            nudDelay.Increment = 1;
-            nudDelay.Width = Ui.S(90);
-            nudDelay.Anchor = AnchorStyles.Left;
-            AddRow(t, ref row, "LblDelay", nudDelay, null);
-
-            chkSkip = Check(L.T("ChkSkip"));
-            t.Controls.Add(chkSkip, 1, row);
-            t.SetColumnSpan(chkSkip, 2);
-            row++;
-
-            chkClose = Check(L.T("ChkCloseWith"));
+            chkSkip = Ui.Check(L.T("ChkSkip"));
+            chkClose = Ui.Check(L.T(group ? "ChkCloseGroup" : "ChkCloseWith"));
+            if (!group)
+            {
+                t.Controls.Add(chkSkip, 1, row);
+                t.SetColumnSpan(chkSkip, 2);
+                row++;
+            }
             t.Controls.Add(chkClose, 1, row);
             t.SetColumnSpan(chkClose, 2);
             row++;
 
-            // advanced
-            GroupBox grp = new GroupBox();
-            grp.Text = L.T("GrpAdvanced");
-            grp.AutoSize = true;
-            grp.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            grp.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            grp.Margin = new Padding(Ui.S(3), Ui.S(10), Ui.S(3), Ui.S(3));
-            grp.Padding = new Padding(Ui.S(8));
-            TableLayoutPanel adv = new TableLayoutPanel();
-            adv.AutoSize = true;
-            adv.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            adv.ColumnCount = 2;
-            adv.Dock = DockStyle.Fill;
-            adv.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            adv.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            int arow = 0;
-            tbCheck = Field(Ui.S(220));
-            Ui.Cue(tbCheck, L.T("CueOptional"));
-            AddRow(adv, ref arow, "LblCheckProc", tbCheck, null);
-            tbClose = Field(Ui.S(220));
-            Ui.Cue(tbClose, L.T("CueOptional"));
-            AddRow(adv, ref arow, "LblCloseProc", tbClose, null);
-            Label hintAdv = Ui.Hint(L.T("HintAdvanced"), hintW);
-            hintAdv.Margin = new Padding(Ui.S(3), Ui.S(4), Ui.S(3), 0);
-            adv.Controls.Add(hintAdv, 0, arow);
-            adv.SetColumnSpan(hintAdv, 2);
-            grp.Controls.Add(adv);
-            t.Controls.Add(grp, 0, row);
-            t.SetColumnSpan(grp, 3);
-            row++;
-
-            // buttons
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.AutoSize = true;
-            buttons.Anchor = AnchorStyles.Right;
-            buttons.Margin = new Padding(0, Ui.S(10), 0, 0);
-            Button cancel = Ui.Btn(L.T("BtnCancel"), null);
-            cancel.DialogResult = DialogResult.Cancel;
-            Button ok = Ui.Btn(L.T("BtnOK"), delegate { Accept(); });
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
+            FlowLayoutPanel buttons = Ui.OkCancel(this, delegate { Accept(); });
             t.Controls.Add(buttons, 0, row);
             t.SetColumnSpan(buttons, 3);
-
             Controls.Add(t);
-            AcceptButton = ok;
-            CancelButton = cancel;
 
             // values
-            loading = true;
             settingName = true;
-            tbName.Text = Result.Name;
+            tbName.Text = Result.AutoName ? Result.Summary : Result.Name;
             settingName = false;
-            // A name in the automatic "A → B" form keeps following the programs;
-            // a name the user wrote is left alone.
-            nameTouched = !isNew && !string.IsNullOrEmpty(Result.Name) && Result.Name.IndexOf(Arrow, StringComparison.Ordinal) < 0;
-            triggerLabel = string.IsNullOrWhiteSpace(Result.TriggerLabel) ? null : Result.TriggerLabel;
-            launchLabel = string.IsNullOrWhiteSpace(Result.LaunchLabel) ? null : Result.LaunchLabel;
-            tbTrigger.Text = Result.Trigger;
-            tbLaunch.Text = Result.Launch;
-            loading = false;
-            tbArgs.Text = Result.Args;
-            tbWorkDir.Text = Result.WorkingDir;
-            int si = Array.FindIndex(StyleValues, v => string.Equals(v, Result.WindowStyle, StringComparison.OrdinalIgnoreCase));
-            cbWindow.SelectedIndex = si < 0 ? 0 : si;
-            nudDelay.Value = (decimal)Math.Min(600, Math.Max(0, Result.DelaySeconds));
             chkSkip.Checked = Result.SkipIfRunning;
             chkClose.Checked = Result.CloseWithTrigger;
-            tbCheck.Text = Result.CheckProcess;
-            tbClose.Text = Result.CloseProcess;
+            RefreshAll(0);
         }
 
-        static TextBox Field(int width)
+        // ---------------- display ----------------
+
+        void RefreshAll(int select)
         {
-            TextBox tb = new TextBox();
-            tb.Width = width;
-            tb.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            return tb;
+            if (lblTrigger != null)
+            {
+                AppEntry tr = Result.Trigger;
+                lblTrigger.Text = tr.HasDetection ? tr.Text + "   (" + TriggerDetail(tr) + ")" : L.T("TriggerNone");
+                lblTrigger.ForeColor = tr.HasDetection ? SystemColors.ControlText : SystemColors.GrayText;
+            }
+
+            list.BeginUpdate();
+            list.Items.Clear();
+            foreach (AppEntry e in Result.Programs)
+            {
+                ListViewItem it = new ListViewItem(e.Text);
+                it.SubItems.Add(group ? DetectText(e) : e.DelaySeconds.ToString("0.#"));
+                it.SubItems.Add(e.Launch + (e.Args.Trim().Length > 0 ? " " + e.Args.Trim() : ""));
+                it.ToolTipText = e.Detail;
+                it.Tag = e;
+                list.Items.Add(it);
+            }
+            list.EndUpdate();
+            if (list.Items.Count > 0)
+            {
+                int i = Math.Max(0, Math.Min(select, list.Items.Count - 1));
+                list.Items[i].Selected = true;
+                list.Items[i].Focused = true;
+            }
+            UpdateButtons();
+            AutoName();
         }
 
-        static CheckBox Check(string text)
+        static string TriggerDetail(AppEntry e)
         {
-            CheckBox c = new CheckBox();
-            c.Text = text;
-            c.AutoSize = true;
-            c.Anchor = AnchorStyles.Left;
-            return c;
+            string title = e.WindowTitle.Trim();
+            string proc = e.Process.Trim();
+            if (title.Length == 0) return proc;
+            return (proc.Length > 0 ? proc + ", " : "") + L.F("TitleContains", title);
         }
 
-        static FlowLayoutPanel Pair(Control a, Control b)
+        static string DetectText(AppEntry e)
         {
-            FlowLayoutPanel p = new FlowLayoutPanel();
-            p.AutoSize = true;
-            p.WrapContents = false;
-            p.Margin = Padding.Empty;
-            p.Controls.Add(a);
-            p.Controls.Add(b);
-            return p;
+            string title = e.WindowTitle.Trim();
+            if (title.Length > 0) return L.F("TitleContains", title);
+            return e.DetectName;
         }
 
-        static void AddRow(TableLayoutPanel t, ref int row, string labelKey, Control field, Control extra)
+        void UpdateButtons()
         {
-            Label l = Ui.Lbl(L.T(labelKey));
-            l.Margin = new Padding(Ui.S(3), Ui.S(3), Ui.S(10), Ui.S(3));
-            t.Controls.Add(l, 0, row);
-            t.Controls.Add(field, 1, row);
-            if (extra != null) t.Controls.Add(extra, 2, row);
-            row++;
+            int i = SelectedIndex;
+            btnEdit.Enabled = i >= 0;
+            btnRemove.Enabled = i >= 0;
+            btnUp.Enabled = i > 0;
+            btnDown.Enabled = i >= 0 && i < Result.Programs.Count - 1;
         }
 
-        const string Arrow = " → ";
-
-        string TriggerLabelNow()
+        int SelectedIndex
         {
-            return triggerLabel ?? Names.Label(tbTrigger.Text);
-        }
-
-        string LaunchLabelNow()
-        {
-            return launchLabel ?? Names.Label(tbLaunch.Text);
+            get { return list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : -1; }
         }
 
         void AutoName()
         {
-            // Keep the stored name while the dialog fills itself in.
-            if (nameTouched || loading) return;
-            string a = Names.Proc(tbTrigger.Text).Length > 0 ? TriggerLabelNow() : "";
-            string b = tbLaunch.Text.Trim().Length > 0 ? LaunchLabelNow() : "";
+            if (!Result.AutoName) return;
             settingName = true;
-            tbName.Text = a.Length > 0 && b.Length > 0 ? a + Arrow + b : "";
+            tbName.Text = Result.Summary;
             settingName = false;
         }
 
-        void SetField(TextBox box, string text)
+        // ---------------- editing ----------------
+
+        ProgramRole MemberRole
         {
-            settingField = true;
-            try { box.Text = text; }
-            finally { settingField = false; }
+            get { return group ? ProgramRole.Member : ProgramRole.Target; }
         }
 
-        /// <summary>Display name for a program picked from the running list.</summary>
-        static string RunningLabel(ProcInfo p)
+        void EditTrigger()
         {
-            string d = Names.Describe(p.Path);
-            if (d.Length == 0) d = Names.CleanLabel(p.Title);   // e.g. protected game processes: title "TFT"
-            return d.Length > 0 ? d : p.Name;
-        }
-
-        void PickRunning(TextBox target, bool fullPath)
-        {
-            using (ProcessPickerForm f = new ProcessPickerForm())
+            using (ProgramForm f = new ProgramForm(Result.Trigger, ProgramRole.Trigger))
             {
-                if (f.ShowDialog(this) != DialogResult.OK || f.Selected == null) return;
-                string text = fullPath && !string.IsNullOrEmpty(f.Selected.Path) ? f.Selected.Path : f.Selected.Name + ".exe";
-                SetProgram(target, text, RunningLabel(f.Selected));
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                Result.Trigger = f.Result;
+                RefreshAll(SelectedIndex);
             }
         }
 
-        /// <summary>Fills the trigger or launch field with a program and its display name.</summary>
-        void SetProgram(TextBox target, string text, string label)
+        void AddProgram()
         {
-            if (target == tbTrigger) triggerLabel = label;
-            else launchLabel = label;
-            SetField(target, text);
-            AutoName(); // also when the text itself did not change
-        }
-
-        void BrowseExe(TextBox target, bool fullPath)
-        {
-            using (OpenFileDialog d = new OpenFileDialog())
+            using (ProgramForm f = new ProgramForm(null, MemberRole))
             {
-                d.Filter = L.T(fullPath ? "FilterLaunch" : "FilterTrigger");
-                // Keep the shortcut itself: dereferencing would drop its arguments
-                // (e.g. Overwolf apps are "OverwolfLauncher.exe -launchapp <id>").
-                d.DereferenceLinks = false;
-                string cur = Names.ExpandPath(target.Text);
-                try
-                {
-                    if (cur.Length > 0 && File.Exists(cur)) d.InitialDirectory = Path.GetDirectoryName(cur);
-                }
-                catch (ArgumentException) { }
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-
-                string file = d.FileName;
-                if (!Shortcut.IsShortcut(file))
-                {
-                    SetProgram(target, fullPath ? file : Path.GetFileName(file), Names.Label(file));
-                    return;
-                }
-
-                ShortcutInfo sc;
-                try
-                {
-                    sc = Shortcut.Read(file);
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("shortcut read failed: " + file + ": " + ex.Message);
-                    MessageBox.Show(this, L.F("ErrShortcut", file), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                if (fullPath) ApplyLaunchShortcut(sc);
-                else ApplyTriggerShortcut(sc);
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                Result.Programs.Add(f.Result);
+                RefreshAll(Result.Programs.Count - 1);
             }
         }
 
-        void ApplyLaunchShortcut(ShortcutInfo sc)
+        void EditProgram()
         {
-            // The shortcut's own name ("MetaTFT") is what people know it by,
-            // not the launcher exe ("OverwolfLauncher").
-            SetProgram(tbLaunch, sc.Target, sc.Name);
-            // The shortcut fully defines how the program starts, so replace these too.
-            tbArgs.Text = sc.Args;
-            tbWorkDir.Text = sc.WorkingDir;
-            int si = Array.FindIndex(StyleValues, v => string.Equals(v, sc.WindowStyle, StringComparison.OrdinalIgnoreCase));
-            if (si >= 0) cbWindow.SelectedIndex = si;
-        }
-
-        void ApplyTriggerShortcut(ShortcutInfo sc)
-        {
-            bool isExe = !sc.IsUrl && !sc.Unresolved &&
-                         string.Equals(Path.GetExtension(sc.Target), ".exe", StringComparison.OrdinalIgnoreCase);
-            if (!isExe)
+            int i = SelectedIndex;
+            if (i < 0) return;
+            using (ProgramForm f = new ProgramForm(Result.Programs[i], MemberRole))
             {
-                // A URL or an unreadable shortcut has no process name to watch.
-                MessageBox.Show(this, L.T("ErrShortcutTrigger"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            SetProgram(tbTrigger, Path.GetFileName(sc.Target), Names.Label(sc.Target));
-        }
-
-        void BrowseDir()
-        {
-            using (FolderBrowserDialog d = new FolderBrowserDialog())
-            {
-                string cur = Names.ExpandPath(tbWorkDir.Text);
-                if (cur.Length > 0 && Directory.Exists(cur)) d.SelectedPath = cur;
-                if (d.ShowDialog(this) == DialogResult.OK) tbWorkDir.Text = d.SelectedPath;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                Result.Programs[i] = f.Result;
+                RefreshAll(i);
             }
         }
+
+        void RemoveProgram()
+        {
+            int i = SelectedIndex;
+            if (i < 0) return;
+            Result.Programs.RemoveAt(i);
+            RefreshAll(i);
+        }
+
+        void MoveProgram(int delta)
+        {
+            int i = SelectedIndex;
+            int j = i + delta;
+            if (i < 0 || j < 0 || j >= Result.Programs.Count) return;
+            AppEntry e = Result.Programs[i];
+            Result.Programs[i] = Result.Programs[j];
+            Result.Programs[j] = e;
+            RefreshAll(j);
+        }
+
+        // ---------------- accept ----------------
 
         void Accept()
         {
-            string trigger = tbTrigger.Text.Trim();
-            string launch = tbLaunch.Text.Trim();
-            if (Names.Proc(trigger).Length == 0)
+            if (!group && !Result.Trigger.HasDetection)
             {
-                MessageBox.Show(this, L.T("ErrTrigger"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                tbTrigger.Focus();
+                MessageBox.Show(this, L.T("ErrTriggerForm"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (launch.Length == 0)
+            int min = group ? 2 : 1;
+            if (Result.Programs.Count < min)
             {
-                MessageBox.Show(this, L.T("ErrLaunch"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                tbLaunch.Focus();
+                MessageBox.Show(this, L.T(group ? "ErrGroupSize" : "ErrLaunch"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            string check = Names.Proc(tbCheck.Text.Trim().Length > 0 ? tbCheck.Text : launch);
-            if (string.Equals(Names.Proc(trigger), check, StringComparison.OrdinalIgnoreCase))
+            if (!group && Result.Trigger.WindowTitle.Trim().Length == 0)
             {
                 // Launching the trigger itself would re-trigger forever.
-                MessageBox.Show(this, L.T("ErrSame"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                tbLaunch.Focus();
-                return;
-            }
-            string expanded = Names.ExpandPath(launch);
-            bool looksLikeFile = expanded.IndexOf("://", StringComparison.Ordinal) < 0 &&
-                                 (expanded.IndexOf('\\') >= 0 || expanded.IndexOf('/') >= 0);
-            if (looksLikeFile && !File.Exists(expanded))
-            {
-                if (MessageBox.Show(this, L.F("WarnMissing", expanded), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                string trig = Result.Trigger.DetectName;
+                AppEntry same = Result.Programs.FirstOrDefault(p => p.WindowTitle.Trim().Length == 0 &&
+                    string.Equals(p.DetectName, trig, StringComparison.OrdinalIgnoreCase));
+                if (same != null)
+                {
+                    MessageBox.Show(this, L.T("ErrSame"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
+                }
             }
 
-            Result.Name = tbName.Text.Trim();
-            Result.Trigger = trigger;
-            Result.Launch = launch;
-            // Store a label only when it says more than the process name the list would show anyway.
-            string tl = TriggerLabelNow();
-            Result.TriggerLabel = tl == Names.Proc(trigger) ? "" : tl;
-            string ll = LaunchLabelNow();
-            Result.LaunchLabel = ll == Names.Proc(launch) ? "" : ll;
-            Result.Args = tbArgs.Text.Trim();
-            Result.WorkingDir = tbWorkDir.Text.Trim();
-            Result.WindowStyle = StyleValues[Math.Max(0, cbWindow.SelectedIndex)];
-            Result.DelaySeconds = (double)nudDelay.Value;
+            if (group)
+            {
+                // Two members detected the same way can't be told apart.
+                var keys = Result.Programs.Select(p => (p.WindowTitle.Trim().Length > 0 ? Names.Proc(p.Process) : p.DetectName).ToLowerInvariant()
+                                                       + "\n" + p.WindowTitle.Trim().ToLowerInvariant()).ToList();
+                if (keys.Distinct().Count() != keys.Count)
+                {
+                    MessageBox.Show(this, L.T("ErrGroupSame"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+
+            string name = tbName.Text.Trim();
+            Result.AutoName = name.Length == 0 || name == Result.Summary;
+            Result.Name = Result.AutoName ? Result.Summary : name;
             Result.SkipIfRunning = chkSkip.Checked;
             Result.CloseWithTrigger = chkClose.Checked;
-            Result.CheckProcess = tbCheck.Text.Trim();
-            Result.CloseProcess = tbClose.Text.Trim();
             DialogResult = DialogResult.OK;
         }
     }

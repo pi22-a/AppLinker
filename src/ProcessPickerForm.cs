@@ -27,10 +27,12 @@ namespace AppLinker
         readonly TextBox search;
         readonly CheckBox chkAll;
         readonly Button btnOk;
+        readonly bool windowsMode; // one row per window instead of one row per process
 
-        public ProcessPickerForm()
+        public ProcessPickerForm(bool windowsMode)
         {
-            Text = L.T("PickTitle");
+            this.windowsMode = windowsMode;
+            Text = L.T(windowsMode ? "PickWindowTitle" : "PickTitle");
             Font = Ui.Font;
             Icon = Ui.WindowIcon();
             StartPosition = FormStartPosition.CenterParent;
@@ -66,6 +68,7 @@ namespace AppLinker
             chkAll.Anchor = AnchorStyles.Left;
             chkAll.Margin = new Padding(Ui.S(10), Ui.S(3), 0, 0);
             chkAll.CheckedChanged += delegate { Fill(); };
+            chkAll.Visible = !windowsMode;
             Button refresh = Ui.Btn(L.T("PickRefresh"), delegate { Reload(); });
             top.Controls.Add(Ui.Lbl(L.T("PickSearch")), 0, 0);
             top.Controls.Add(search, 1, 0);
@@ -116,7 +119,7 @@ namespace AppLinker
         void Reload()
         {
             Cursor = Cursors.WaitCursor;
-            try { all = Collect(); }
+            try { all = windowsMode ? CollectWindows() : Collect(); }
             finally { Cursor = Cursors.Default; }
             Fill();
         }
@@ -184,6 +187,41 @@ namespace AppLinker
                 }
             }
             return map.Values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>One row per visible titled window (e.g. "Overwolf | MetaTFT Companion App").</summary>
+        static List<ProcInfo> CollectWindows()
+        {
+            int self = Names.SelfPid();
+            Dictionary<int, string> pidNames = new Dictionary<int, string>();
+            foreach (Process p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    try { pidNames[p.Id] = p.ProcessName; }
+                    catch (InvalidOperationException) { }
+                }
+            }
+
+            List<ProcInfo> res = new List<ProcInfo>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<int, string> paths = new Dictionary<int, string>();
+            foreach (WinList.Win w in WinList.Visible())
+            {
+                string name;
+                if (w.Pid == self || !pidNames.TryGetValue(w.Pid, out name)) continue;
+                if (!seen.Add(name + "\n" + w.Title)) continue;
+                string path;
+                if (!paths.TryGetValue(w.Pid, out path)) { path = ImagePath(w.Pid); paths[w.Pid] = path; }
+                ProcInfo info = new ProcInfo();
+                info.Name = name;
+                info.Title = w.Title;
+                info.Path = path;
+                info.HasWindow = true;
+                res.Add(info);
+            }
+            return res.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                      .ThenBy(x => x.Title, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         // QueryFullProcessImageName works for 32/64-bit and most elevated processes, unlike Process.MainModule.
